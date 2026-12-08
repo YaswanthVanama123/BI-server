@@ -10,7 +10,7 @@ router.get('/', (req, res) => {
     version: 'v1',
     endpoints: [
       'GET /technicians/utilization', 'GET /technicians/stops', 'GET /technicians/:id/checkins',
-      'GET /stops/volume-trends', 'GET /stops/monthly-by-route', 'GET /route-legs', 'GET /invoices', 'GET /checkins', 'GET /route-calendar', 'GET /route-users', 'POST /invoices/refresh-lines', 'GET /route-drive-time', 'GET /company-distances', 'POST /company-distances/sync',
+      'GET /stops/volume-trends', 'GET /stops/monthly-by-route', 'GET /route-legs', 'GET /invoices', 'GET /checkins', 'GET /route-calendar', 'GET /route-users', 'GET /formulas', 'POST /invoices/refresh-lines', 'GET /route-drive-time', 'GET /company-distances', 'POST /company-distances/sync',
       'GET /revenue/by-category', 'GET /revenue/by-route', 'GET /revenue/by-customer', 'GET /revenue/per-stop',
       'GET /payroll/cost', 'GET /cost/labor-per-stop', 'GET /routes/:routeCode/profitability', 'GET /customers/:id/profitability',
       'POST /payroll/upload',
@@ -24,6 +24,8 @@ router.get('/', (req, res) => {
 
 router.use(require('./system.routes'));
 router.use(require('./auth.routes'));
+
+router.get('/formulas', requireAuth, require('../middleware/asyncHandler')(require('../controllers/formulas.controller').formulas));
 
 router.use(requireDb, requireAuth, tenant);
 router.use(require('./operations.routes'));

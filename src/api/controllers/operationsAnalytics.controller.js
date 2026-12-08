@@ -3,6 +3,7 @@ const { buildEnvelope } = require('../lib/envelope');
 const { getSourceDb } = require('../../config/database');
 const { inFilterRange, filterDayKey } = require('../lib/checkoutDate');
 const { parseTs, minutesBetween } = require('../lib/stopTimes');
+const { utilizationPct, utilizationBasis } = require('../lib/utilization');
 
 const clean = (v) => { const s = v == null ? '' : String(v).trim(); return s || undefined; };
 const round = (n, d = 1) => { const f = 10 ** d; return Math.round(n * f) / f; };
@@ -118,7 +119,7 @@ function buildUtilization(stops, from, to, routeCode) {
   const rows = [...byTech.values()].map((o) => ({
     technician: o.technician, stops: o.stops, days: o.days,
     serviceMinutes: round(o.service), spanMinutes: round(o.span), idleMinutes: round(Math.max(0, o.span - o.service)),
-    utilizationPct: o.span ? round((o.service / o.span) * 100, 1) : 0,
+    utilizationPct: utilizationPct(o.service, o.days),
     avgStopsPerDay: o.days ? round(o.stops / o.days, 1) : 0,
     avgServicePerStop: o.stops ? round(o.service / o.stops, 1) : 0,
   })).sort((a, b) => b.utilizationPct - a.utilizationPct);
@@ -126,16 +127,17 @@ function buildUtilization(stops, from, to, routeCode) {
   const totService = rows.reduce((t, r) => t + r.serviceMinutes, 0);
   const totSpan = rows.reduce((t, r) => t + r.spanMinutes, 0);
   const totStops = rows.reduce((t, r) => t + r.stops, 0);
+  const totDays = rows.reduce((t, r) => t + r.days, 0);
   const kpis = {
     technicians: rows.length,
     stops: totStops,
     serviceMinutes: round(totService),
     spanMinutes: round(totSpan),
     idleMinutes: round(Math.max(0, totSpan - totService)),
-    avgUtilizationPct: totSpan ? round((totService / totSpan) * 100, 1) : 0,
+    avgUtilizationPct: utilizationPct(totService, totDays),
     avgStopsPerTech: rows.length ? round(totStops / rows.length, 1) : 0,
   };
-  return buildEnvelope({ kpis, rows }, { meta: { source: 'inventory_db', from: from || null, to: to || null, routeCode: routeCode || null } });
+  return buildEnvelope({ kpis, rows }, { meta: { source: 'inventory_db', utilizationBasis: utilizationBasis(), from: from || null, to: to || null, routeCode: routeCode || null } });
 }
 
 async function technicianUtilization(req, res) {

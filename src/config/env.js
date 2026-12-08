@@ -38,6 +38,11 @@ const env = {
     },
   },
 
+  utilization: {
+    workdayMinutes: num(process.env.UTILIZATION_WORKDAY_HOURS, 8) * 60,
+    lunchMinutes: num(process.env.UTILIZATION_LUNCH_MINUTES, 60),
+  },
+
   browser: {
     headless: process.env.HEADLESS !== 'false',
     timeout: num(process.env.BROWSER_TIMEOUT, 60000),
