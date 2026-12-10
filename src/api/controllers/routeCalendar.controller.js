@@ -4,7 +4,7 @@ const { getSourceDb } = require('../../config/database');
 const { filterDayKey } = require('../lib/checkoutDate');
 const { parseTs, minutesBetween } = require('../lib/stopTimes');
 const { netCents, taxCents, dollars } = require('../lib/invoiceMoney');
-const { utilizationPct, utilizationBasis } = require('../lib/utilization');
+const { utilizationPct, utilizationBasis, availableMinutes, creditedMinutes } = require('../lib/utilization');
 
 const clean = (v) => { const s = v == null ? '' : String(v).trim(); return s || undefined; };
 const round = (n, d = 1) => { const f = 10 ** d; return Math.round(n * f) / f; };
@@ -103,6 +103,10 @@ function buildCalendar(stops, from, to, routeCode) {
     tax: dollars(tot.tax),
     billed: dollars(tot.net + tot.tax),
     utilizationPct: utilizationPct(tot.service, days.reduce((t, d) => t + d.routes, 0)),
+    routeDays: days.reduce((t, d) => t + d.routes, 0),
+    creditedMinutes: creditedMinutes(tot.service, days.reduce((t, d) => t + d.routes, 0)),
+    availableMinutes: availableMinutes(days.reduce((t, d) => t + d.routes, 0)),
+    workdayMinutes: availableMinutes(1),
     avgStopsPerDay: days.length ? round(tot.stops / days.length) : 0,
     avgRevenuePerDay: days.length ? round(dollars(tot.net) / days.length, 2) : 0,
   };
@@ -117,6 +121,8 @@ function buildCalendar(stops, from, to, routeCode) {
     tax: dollars(d.tax),
     billed: dollars(d.net + d.tax),
     utilizationPct: utilizationPct(d.service, d.routes),
+    creditedMinutes: creditedMinutes(d.service, d.routes),
+    availableMinutes: availableMinutes(d.routes),
   }));
   return { from, to, routeCode: routeCode || null, basis: 'net: invoice subtotal before tax', utilizationBasis: utilizationBasis(), kpis, days: rows };
 }

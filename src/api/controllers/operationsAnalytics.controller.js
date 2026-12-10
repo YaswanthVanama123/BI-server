@@ -3,7 +3,7 @@ const { buildEnvelope } = require('../lib/envelope');
 const { getSourceDb } = require('../../config/database');
 const { inFilterRange, filterDayKey } = require('../lib/checkoutDate');
 const { parseTs, minutesBetween } = require('../lib/stopTimes');
-const { utilizationPct, utilizationBasis } = require('../lib/utilization');
+const { utilizationPct, utilizationBasis, availableMinutes, creditedMinutes } = require('../lib/utilization');
 
 const clean = (v) => { const s = v == null ? '' : String(v).trim(); return s || undefined; };
 const round = (n, d = 1) => { const f = 10 ** d; return Math.round(n * f) / f; };
@@ -120,6 +120,8 @@ function buildUtilization(stops, from, to, routeCode) {
     technician: o.technician, stops: o.stops, days: o.days,
     serviceMinutes: round(o.service), spanMinutes: round(o.span), idleMinutes: round(Math.max(0, o.span - o.service)),
     utilizationPct: utilizationPct(o.service, o.days),
+    creditedMinutes: creditedMinutes(o.service, o.days),
+    availableMinutes: availableMinutes(o.days),
     avgStopsPerDay: o.days ? round(o.stops / o.days, 1) : 0,
     avgServicePerStop: o.stops ? round(o.service / o.stops, 1) : 0,
   })).sort((a, b) => b.utilizationPct - a.utilizationPct);
@@ -135,6 +137,10 @@ function buildUtilization(stops, from, to, routeCode) {
     spanMinutes: round(totSpan),
     idleMinutes: round(Math.max(0, totSpan - totService)),
     avgUtilizationPct: utilizationPct(totService, totDays),
+    routeDays: totDays,
+    creditedMinutes: creditedMinutes(totService, totDays),
+    availableMinutes: availableMinutes(totDays),
+    workdayMinutes: availableMinutes(1),
     avgStopsPerTech: rows.length ? round(totStops / rows.length, 1) : 0,
   };
   return buildEnvelope({ kpis, rows }, { meta: { source: 'inventory_db', utilizationBasis: utilizationBasis(), from: from || null, to: to || null, routeCode: routeCode || null } });
