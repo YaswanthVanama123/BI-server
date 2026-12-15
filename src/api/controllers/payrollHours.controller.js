@@ -1,15 +1,12 @@
 'use strict';
-const { models } = require('../../models');
 const { buildEnvelope } = require('../lib/envelope');
 const { getSourceDb } = require('../../config/database');
 const { inFilterRange, filterDayKey } = require('../lib/checkoutDate');
 const { parseTs, minutesBetween } = require('../lib/stopTimes');
-const env = require('../../config/env');
+const { normName, defaultTenantId, pairMapFor } = require('../lib/drivePairs');
 
-const { CompanyDistance, Tenant } = models;
 const clean = (v) => { const s = v == null ? '' : String(v).trim(); return s || undefined; };
 const round = (n, d = 2) => { const f = 10 ** d; return Math.round(n * f) / f; };
-const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const CLOSED = { $or: [{ invoiceType: 'closed' }, { status: { $in: ['Closed', 'Completed'] } }] };
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const LUNCH_MIN = 60;
@@ -28,23 +25,7 @@ const cache = new Map();
 function cacheGet(k) { const e = cache.get(k); if (e && Date.now() - e.at < TTL_MS) return e.v; if (e) cache.delete(k); return null; }
 function cacheSet(k, v) { cache.set(k, { at: Date.now(), v }); if (cache.size > 40) cache.delete(cache.keys().next().value); }
 
-async function tenantId() {
-  const t = await Tenant.findOne({ tenantCode: env.api.defaultTenantCode });
-  return t ? t._id : null;
-}
-async function pairMapFor(tid, names) {
-  const map = new Map();
-  if (!tid) return map;
-  const q = { tenantId: tid, drivingMinutes: { $ne: null } };
-  if (Array.isArray(names) && names.length) { q.fromCompany = { $in: names }; q.toCompany = { $in: names }; }
-  const pairs = await CompanyDistance.find(q, { fromCompany: 1, toCompany: 1, drivingMinutes: 1 }).lean();
-  for (const p of pairs) {
-    const a = normName(p.fromCompany); const b = normName(p.toCompany);
-    if (!map.has(`${a}||${b}`)) map.set(`${a}||${b}`, p);
-    if (!map.has(`${b}||${a}`)) map.set(`${b}||${a}`, p);
-  }
-  return map;
-}
+const tenantId = defaultTenantId;
 
 async function payrollHours(req, res) {
   const from = clean(req.query.from);

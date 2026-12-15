@@ -5,6 +5,14 @@ const { filterDayKey } = require('../lib/checkoutDate');
 const { parseTs, minutesBetween } = require('../lib/stopTimes');
 const { netCents, taxCents, dollars } = require('../lib/invoiceMoney');
 const { utilizationPct, utilizationBasis, availableMinutes, creditedMinutes } = require('../lib/utilization');
+const { defaultTenantId, pairMapFor, drivingBetween } = require('../lib/drivePairs');
+
+const clock = (ts) => {
+  if (ts == null) return null;
+  const d = new Date(ts);
+  const h = d.getHours();
+  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
 
 const clean = (v) => { const s = v == null ? '' : String(v).trim(); return s || undefined; };
 const round = (n, d = 1) => { const f = 10 ** d; return Math.round(n * f) / f; };
@@ -43,7 +51,7 @@ async function loadStops(from, to, routeCode) {
   const and = [CLOSED, { dateCompleted: { $gte: dateBound(from, -2), $lte: dateBound(to, 2) } }];
   if (routeCode) and.push({ assignedTo: new RegExp(`^\\s*${escapeRegex(routeCode)}\\s*$`, 'i') });
   const invoices = await getSourceDb().collection('routestarinvoices')
-    .find({ $and: and }, { projection: { _id: 0, assignedTo: 1, dateCompleted: 1, invoiceDate: 1, arrivalTime: 1, departureTime: 1, subtotal: 1, tax: 1, total: 1 } })
+    .find({ $and: and }, { projection: { _id: 0, assignedTo: 1, dateCompleted: 1, invoiceDate: 1, arrivalTime: 1, departureTime: 1, subtotal: 1, tax: 1, total: 1, 'customer.name': 1 } })
     .batchSize(5000)
     .limit(50000)
     .toArray();
@@ -56,17 +64,18 @@ async function loadStops(from, to, routeCode) {
     if (routeCode && route !== routeCode) continue;
     const arr = parseTs(inv.arrivalTime, date);
     const dep = parseTs(inv.departureTime, date);
-    stops.push({ route, date, arr, dep, service: minutesBetween(arr, dep) || 0, net: netCents(inv), tax: taxCents(inv) });
+    stops.push({ route, date, arr, dep, customer: (inv.customer && inv.customer.name) || '', service: minutesBetween(arr, dep) || 0, net: netCents(inv), tax: taxCents(inv) });
   }
   return stops;
 }
 
-function summarizeDays(stops) {
+function summarizeDays(stops, pairMap) {
   const routeDays = new Map();
   for (const s of stops) {
     const key = `${s.route}||${s.date}`;
     let g = routeDays.get(key);
-    if (!g) { g = { date: s.date, stops: 0, service: 0, net: 0, tax: 0, firstArr: null, lastDep: null }; routeDays.set(key, g); }
+    if (!g) { g = { date: s.date, stops: 0, service: 0, net: 0, tax: 0, firstArr: null, lastDep: null, list: [] }; routeDays.set(key, g); }
+    g.list.push(s);
     g.stops += 1;
     g.service += s.service;
     g.net += s.net;
@@ -77,8 +86,18 @@ function summarizeDays(stops) {
 
   const byDate = new Map();
   for (const g of routeDays.values()) {
+    const ordered = g.list.slice().sort((a, b) => (a.arr ?? a.dep ?? Infinity) - (b.arr ?? b.dep ?? Infinity));
+    let travel = 0; let legs = 0; let synced = 0;
+    for (let i = 1; i < ordered.length; i += 1) {
+      legs += 1;
+      const m = drivingBetween(pairMap, ordered[i - 1].customer, ordered[i].customer);
+      if (m != null) { travel += m; synced += 1; }
+    }
     let d = byDate.get(g.date);
-    if (!d) { d = { date: g.date, routes: 0, stops: 0, service: 0, span: 0, net: 0, tax: 0 }; byDate.set(g.date, d); }
+    if (!d) { d = { date: g.date, routes: 0, stops: 0, service: 0, span: 0, net: 0, tax: 0, travel: 0, legs: 0, synced: 0, open: null, close: null }; byDate.set(g.date, d); }
+    d.travel += travel; d.legs += legs; d.synced += synced;
+    if (g.firstArr != null && (d.open == null || g.firstArr < d.open)) d.open = g.firstArr;
+    if (g.lastDep != null && (d.close == null || g.lastDep > d.close)) d.close = g.lastDep;
     d.routes += 1;
     d.stops += g.stops;
     d.service += g.service;
@@ -89,8 +108,11 @@ function summarizeDays(stops) {
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-function buildCalendar(stops, from, to, routeCode) {
-  const days = summarizeDays(stops);
+function buildCalendar(stops, from, to, routeCode, pairMap = new Map()) {
+  const days = summarizeDays(stops, pairMap);
+  const travelTotal = days.reduce((t, d) => t + d.travel, 0);
+  const legsTotal = days.reduce((t, d) => t + d.legs, 0);
+  const syncedTotal = days.reduce((t, d) => t + d.synced, 0);
   const tot = days.reduce((t, d) => ({ stops: t.stops + d.stops, service: t.service + d.service, span: t.span + d.span, net: t.net + d.net, tax: t.tax + d.tax }), { stops: 0, service: 0, span: 0, net: 0, tax: 0 });
   const kpis = {
     days: days.length,
@@ -107,6 +129,9 @@ function buildCalendar(stops, from, to, routeCode) {
     creditedMinutes: creditedMinutes(tot.service, days.reduce((t, d) => t + d.routes, 0)),
     availableMinutes: availableMinutes(days.reduce((t, d) => t + d.routes, 0)),
     workdayMinutes: availableMinutes(1),
+    travelMinutes: syncedTotal ? round(travelTotal) : null,
+    travelLegs: legsTotal,
+    travelLegsSynced: syncedTotal,
     avgStopsPerDay: days.length ? round(tot.stops / days.length) : 0,
     avgRevenuePerDay: days.length ? round(dollars(tot.net) / days.length, 2) : 0,
   };
@@ -123,6 +148,11 @@ function buildCalendar(stops, from, to, routeCode) {
     utilizationPct: utilizationPct(d.service, d.routes),
     creditedMinutes: creditedMinutes(d.service, d.routes),
     availableMinutes: availableMinutes(d.routes),
+    openingTime: clock(d.open),
+    closingTime: clock(d.close),
+    travelMinutes: d.synced ? round(d.travel) : (d.legs ? null : 0),
+    travelLegs: d.legs,
+    travelLegsSynced: d.synced,
   }));
   return { from, to, routeCode: routeCode || null, basis: 'net: invoice subtotal before tax', utilizationBasis: utilizationBasis(), kpis, days: rows };
 }
@@ -139,7 +169,9 @@ async function routeCalendar(req, res) {
   const cached = cacheGet(key);
   if (cached) { res.set('X-Cache', 'HIT'); return res.json(cached); }
   const stops = await loadStops(from, to, routeCode);
-  const payload = buildEnvelope(buildCalendar(stops, from, to, routeCode), { meta: { source: 'inventory_db', from, to, routeCode: routeCode || null } });
+  const names = [...new Set(stops.map((s) => s.customer).filter(Boolean))];
+  const pairMap = await pairMapFor(await defaultTenantId(), names).catch(() => new Map());
+  const payload = buildEnvelope(buildCalendar(stops, from, to, routeCode, pairMap), { meta: { source: 'inventory_db', from, to, routeCode: routeCode || null } });
   cacheSet(key, payload);
   res.set('X-Cache', 'MISS');
   res.json(payload);
